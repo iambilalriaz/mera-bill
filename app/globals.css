@@ -3,27 +3,77 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    color-scheme: light;
+    --canvas: 244 243 250;
+    --surface: 255 255 255;
+    --sunken: 235 233 246;
+    --selected: 255 255 255;
+    --line: 227 224 241;
+    --line-strong: 190 186 214;
+    --content: 20 17 43;
+    --muted: 84 80 113;
+    --faint: 104 100 134;
+    --primary: 53 36 230;
+    --primary-bright: 82 66 246;
+    --primary-ink: 53 36 230;
+    --primary-soft: 232 229 255;
+    --primary-rest: 189 182 250;
+    --secondary: 255 106 43;
+    --secondary-bright: 255 132 79;
+    --secondary-on: 36 12 0;
+    --secondary-soft: 255 233 222;
+    --accent: 205 246 74;
+    --accent-on: 24 30 0;
+    --ink: 20 17 43;
+    --warn: 146 64 8;
+    --warn-soft: 255 239 214;
+    --danger: 184 22 54;
+    --danger-soft: 255 230 234;
+    --card-shadow: 0 1px 2px rgb(20 17 43 / 0.04), 0 10px 24px -14px rgb(20 17 43 / 0.18);
+  }
+
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --canvas: 11 10 20;
+    --surface: 23 21 38;
+    --sunken: 35 32 56;
+    --selected: 70 63 112;
+    --line: 43 40 67;
+    --line-strong: 88 82 126;
+    --content: 243 241 255;
+    --muted: 178 173 207;
+    --faint: 149 144 182;
+    --primary: 80 63 242;
+    --primary-bright: 106 91 255;
+    --primary-ink: 160 151 255;
+    --primary-soft: 41 35 94;
+    --primary-rest: 72 63 150;
+    --secondary: 255 116 56;
+    --secondary-bright: 255 141 92;
+    --secondary-on: 36 12 0;
+    --secondary-soft: 70 33 18;
+    --accent: 205 246 74;
+    --accent-on: 24 30 0;
+    --ink: 43 38 74;
+    --warn: 255 190 104;
+    --warn-soft: 62 42 14;
+    --danger: 255 143 158;
+    --danger-soft: 74 22 37;
+    --card-shadow: 0 0 0 1px rgb(43 40 67);
+  }
+
   html {
     -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
   }
 
   body {
-    @apply bg-ink-100 text-ink-900 antialiased;
-    /* A single soft wash behind the cards, so the page reads as one surface with
-       things resting on it rather than as a flat grey block. */
-    background-image:
-      radial-gradient(60rem 32rem at 50% -12rem, rgba(24, 163, 126, 0.14), transparent 70%),
-      radial-gradient(46rem 26rem at 90% 8rem, rgba(79, 94, 119, 0.10), transparent 70%);
-    background-attachment: fixed;
+    @apply bg-canvas text-content antialiased;
+    overflow-x: clip;
   }
 
-  /* Digits line up column-wise wherever a figure can change: readings, amounts,
-     day counts. Without this the numbers jitter as they update. */
-  .tabular-nums {
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* Meter readings are easier to check digit-by-digit without spinners. */
+  /* Meter readings are easier to check digit by digit without spinners. */
   input[type="number"]::-webkit-outer-spin-button,
   input[type="number"]::-webkit-inner-spin-button {
     -webkit-appearance: none;
@@ -34,16 +84,101 @@
     -moz-appearance: textfield;
   }
 
-  /* Focus is drawn per-component; this stops the browser doubling up on it. */
   :focus-visible {
-    outline: none;
+    outline: 2px solid rgb(var(--primary-ink));
+    outline-offset: 2px;
+  }
+
+  .on-color :focus-visible,
+  .on-color:focus-visible {
+    outline-color: currentColor;
+  }
+
+  dialog::backdrop {
+    background: rgb(11 10 20 / 0.6);
   }
 }
 
 @layer components {
-  /* Shared focus treatment, so every control announces focus the same way. */
-  .focus-ring {
-    @apply focus-visible:ring-2 focus-visible:ring-brand-500/60 focus-visible:ring-offset-2 focus-visible:ring-offset-white;
+  /* Every figure the user came for. The face is narrow, so it is always set large. */
+  .digits {
+    @apply font-digits font-extrabold;
+    letter-spacing: 0.005em;
+  }
+
+  .display {
+    @apply font-digits font-extrabold;
+    line-height: 1;
+    letter-spacing: 0;
+  }
+
+  /* Cards arrive one after another; --i is the card's place in the queue. */
+  .rise {
+    @apply animate-rise;
+    animation-delay: calc(var(--i, 0) * 40ms);
+  }
+
+  .press {
+    @apply transition-transform duration-200 active:scale-[0.97];
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* The units slider: a thick track that fills with colour up to the thumb (--at). */
+  .slider {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 40px;
+    width: 100%;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .slider::-webkit-slider-runnable-track {
+    height: 14px;
+    border-radius: 999px;
+    background: linear-gradient(
+      to right,
+      rgb(var(--accent)) var(--at),
+      rgb(255 255 255 / 0.22) var(--at)
+    );
+  }
+
+  .slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    height: 32px;
+    width: 32px;
+    margin-top: -9px;
+    border-radius: 999px;
+    border: 7px solid white;
+    background: rgb(var(--primary));
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.3);
+  }
+
+  .slider::-moz-range-track {
+    height: 14px;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.22);
+  }
+
+  .slider::-moz-range-progress {
+    height: 14px;
+    border-radius: 999px;
+    background: rgb(var(--accent));
+  }
+
+  .slider::-moz-range-thumb {
+    height: 18px;
+    width: 18px;
+    border-radius: 999px;
+    border: 7px solid white;
+    background: rgb(var(--primary));
   }
 }
 
@@ -52,7 +187,9 @@
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
   }
 }

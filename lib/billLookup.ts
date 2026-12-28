@@ -1,7 +1,6 @@
 "use client";
 
 import { Capacitor } from "@capacitor/core";
-import { fetchBillNative, openChallengeNative } from "@/lib/providers/pitcNative";
 import {
   BillProviderError,
   type BillChallenge,
@@ -12,7 +11,8 @@ import {
 /**
  * The two steps of a lookup, wherever they have to run. Inside the native app the
  * portal is reachable directly from the device — see lib/providers/pitcNative.ts for
- * why that path exists. On the web both steps go through /api/bill.
+ * why that path exists, and it is loaded only there. On the web both steps go through
+ * /api/bill.
  */
 async function postJson<T>(path: string, body: Record<string, string>): Promise<T> {
   let response: Response;
@@ -33,26 +33,30 @@ async function postJson<T>(path: string, body: Record<string, string>): Promise<
   }
 
   if (!response.ok) {
-    throw new BillProviderError(
-      data.kind ?? "network",
-      data.error ?? "Could not fetch that bill.",
-    );
+    throw new BillProviderError(data.kind ?? "network", data.error ?? "Could not fetch that bill.");
   }
   return data as T;
 }
 
-export function openChallenge(providerCode: string, referenceNo: string): Promise<BillChallenge> {
-  return Capacitor.isNativePlatform()
-    ? openChallengeNative(providerCode, referenceNo)
-    : postJson("/api/bill/challenge", { providerCode, referenceNo });
+export async function openChallenge(
+  providerCode: string,
+  referenceNo: string,
+): Promise<BillChallenge> {
+  if (Capacitor.isNativePlatform()) {
+    const { openChallengeNative } = await import("@/lib/providers/pitcNative");
+    return openChallengeNative(providerCode, referenceNo);
+  }
+  return postJson("/api/bill/challenge", { providerCode, referenceNo });
 }
 
-export function fetchBill(
+export async function fetchBill(
   providerCode: string,
   referenceNo: string,
   answer: BillChallengeAnswer,
 ): Promise<UtilityBillData> {
-  return Capacitor.isNativePlatform()
-    ? fetchBillNative(providerCode, referenceNo, answer)
-    : postJson("/api/bill", { providerCode, referenceNo, ...answer });
+  if (Capacitor.isNativePlatform()) {
+    const { fetchBillNative } = await import("@/lib/providers/pitcNative");
+    return fetchBillNative(providerCode, referenceNo, answer);
+  }
+  return postJson("/api/bill", { providerCode, referenceNo, ...answer });
 }

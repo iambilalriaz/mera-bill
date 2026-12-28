@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mera Bill</title>
+    <style>
+      :root { color-scheme: light dark; --bg: #f4f3fa; --text: #14112b; --muted: #545071; --accent: #3524e6; --on: #fff; }
+      @media (prefers-color-scheme: dark) { :root { --bg: #0b0a14; --text: #f3f1ff; --muted: #b2adcf; --accent: #503ff2; --on: #fff; } }
+      body { margin: 0; min-height: 100vh; display: grid; align-content: center; padding: 24px; box-sizing: border-box; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+      h1 { margin: 0 0 8px; font-size: 26px; line-height: 1.2; }
+      p { margin: 0 0 24px; color: var(--muted); }
+      a { display: block; padding: 14px; border-radius: 16px; background: var(--accent); color: var(--on); font-weight: 600; text-align: center; text-decoration: none; }
+    </style>
+  </head>
+  <body>
+    <!-- Shown by the Android app when the site cannot be reached (server.errorPath). -->
+    <main>
+      <h1>No connection</h1>
+      <p>Mera Bill could not be reached. Check your internet connection and try again.</p>
+      <a href="https://mera-bill.vercel.app">Try again</a>
+    </main>
+  </body>
+</html>

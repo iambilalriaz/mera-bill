@@ -21,7 +21,7 @@ import type { TariffCategory, TariffSchedule, TariffSlab } from "./tariffs/types
  */
 
 /** Consumption at or below this, sustained, is what protected status turns on. */
-const PROTECTED_LIMIT = 200;
+export const PROTECTED_LIMIT = 200;
 
 /**
  * What the notified rates leave out: GST, electricity duty, the fuel price
@@ -49,7 +49,7 @@ const ROUNDING = 100;
  * sanctioned at 1 kW unless the consumer asked for more, so this is the floor
  * rather than a guess at the middle.
  */
-const DEFAULT_SANCTIONED_LOAD_KW = 1;
+export const DEFAULT_SANCTIONED_LOAD_KW = 1;
 
 export type ConsumerCategory = "protected" | "unprotected";
 
@@ -68,10 +68,31 @@ export function lastBillTotal(breakdown: BillChargeLine[]): number | null {
   return line ? line.amount : null;
 }
 
+/** What happens at the next band edge — the point where a little more use costs a lot. */
+export type NextBand = {
+  /** Whole units that can still be used at the current rate. */
+  unitsLeft: number;
+  /** First unit of the next band. */
+  from: number;
+  rate: number;
+  /** Whether crossing re-prices every unit rather than only the new ones. */
+  repricesAll: boolean;
+  leavesProtected: boolean;
+  /** Extra cost of that one unit, surcharges included. */
+  jump: number;
+};
+
 export type BillEstimate = {
   units: number;
   low: number;
   high: number;
+  energyCharge: number;
+  fixedCharge: number;
+  /** GST, duty, fuel adjustment and the rest: estimated, never notified. */
+  surcharges: number;
+  loadKw: number;
+  slab: TariffSlab;
+  next: NextBand | null;
   category: ConsumerCategory;
   categoryLabel: string;
   /** The notification the rates came from, for the citation in the UI. */
@@ -119,10 +140,7 @@ export function chargeFor(category: TariffCategory, units: number): number {
     return units * slabFor(category.slabs, units).rate;
   }
 
-  return category.slabs.reduce(
-    (total, slab) => total + unitsInSlab(slab, units) * slab.rate,
-    0,
-  );
+  return category.slabs.reduce((total, slab) => total + unitsInSlab(slab, units) * slab.rate, 0);
 }
 
 /** Widens a computed amount into the range the UI quotes. */
@@ -135,39 +153,100 @@ function toRange(amount: number): { low: number; high: number } {
   return { low, high: low + Math.round(spread / ROUNDING) * ROUNDING };
 }
 
+export type EstimateInput = {
+  units: number;
+  category: ConsumerCategory;
+  loadKw?: number;
+  providerCode?: string;
+};
+
+/** Notified charges for `units`, before anything the tariff leaves out. */
+function notifiedCharges(category: TariffCategory, units: number, loadKw: number) {
+  return {
+    energyCharge: chargeFor(category, units),
+    fixedCharge: slabFor(category.slabs, units).fixedChargePerKw * loadKw,
+  };
+}
+
 /**
- * Estimates what `units` will cost this consumer, as a range.
+ * Protected rates only run to 200 units. A month past that has left protected status
+ * behind regardless of what came before, so it is billed unprotected.
+ */
+function effectiveCategory(category: ConsumerCategory, units: number): ConsumerCategory {
+  return category === "protected" && units > PROTECTED_LIMIT ? "unprotected" : category;
+}
+
+/**
+ * Estimates what `units` will cost, as a range.
  * Returns null when there is nothing sensible to estimate.
  */
-export function estimateBillForUnits(units: number, bill: UtilityBillData): BillEstimate | null {
+export function estimateUnits(input: EstimateInput): BillEstimate | null {
+  const { units } = input;
   if (!Number.isFinite(units) || units <= 0) return null;
 
-  const schedule = getSchedule(bill.providerCode);
-  const detected = categoriseConsumer(bill.billHistory ?? []);
-
-  // Protected rates only run to 200 units. A month past that has left protected
-  // status behind regardless of what the history says, so it is billed unprotected.
-  const categoryId: ConsumerCategory =
-    detected === "protected" && units > PROTECTED_LIMIT ? "unprotected" : detected;
-
+  const schedule = getSchedule(input.providerCode);
+  const categoryId = effectiveCategory(input.category, units);
   const category = getCategory(schedule, categoryId);
   if (!category) return null;
 
-  const load =
-    Number.isFinite(bill.sanctionedLoad) && (bill.sanctionedLoad as number) > 0
-      ? (bill.sanctionedLoad as number)
+  const loadKw =
+    Number.isFinite(input.loadKw) && (input.loadKw as number) > 0
+      ? (input.loadKw as number)
       : DEFAULT_SANCTIONED_LOAD_KW;
 
-  const energyCharge = chargeFor(category, units);
-  const fixedCharge = slabFor(category.slabs, units).fixedChargePerKw * load;
-  const { low, high } = toRange((energyCharge + fixedCharge) * SURCHARGE_MULTIPLIER);
+  const slab = slabFor(category.slabs, units);
+  const { energyCharge, fixedCharge } = notifiedCharges(category, units, loadKw);
+  const total = (energyCharge + fixedCharge) * SURCHARGE_MULTIPLIER;
 
   return {
     units,
-    low,
-    high,
+    ...toRange(total),
+    energyCharge,
+    fixedCharge,
+    surcharges: total - energyCharge - fixedCharge,
+    loadKw,
+    slab,
+    next: findNextBand(input, category, slab, loadKw),
     category: categoryId,
     categoryLabel: category.label,
     source: schedule.source,
   };
+}
+
+function findNextBand(
+  input: EstimateInput,
+  category: TariffCategory,
+  slab: TariffSlab,
+  loadKw: number,
+): NextBand | null {
+  if (slab.to === null) return null;
+
+  const from = slab.to + 1;
+  const nextId = effectiveCategory(category.id as ConsumerCategory, from);
+  const next = getCategory(getSchedule(input.providerCode), nextId);
+  if (!next) return null;
+
+  const sum = ({ energyCharge, fixedCharge }: ReturnType<typeof notifiedCharges>) =>
+    energyCharge + fixedCharge;
+
+  return {
+    unitsLeft: Math.max(0, Math.floor(slab.to - input.units)),
+    from,
+    rate: slabFor(next.slabs, from).rate,
+    repricesAll: next.billing === "flat",
+    leavesProtected: nextId !== category.id,
+    jump:
+      (sum(notifiedCharges(next, from, loadKw)) - sum(notifiedCharges(category, slab.to, loadKw))) *
+      SURCHARGE_MULTIPLIER,
+  };
+}
+
+/** The same estimate for the consumer a bill belongs to. */
+export function estimateBillForUnits(units: number, bill: UtilityBillData): BillEstimate | null {
+  return estimateUnits({
+    units,
+    category: categoriseConsumer(bill.billHistory ?? []),
+    loadKw: bill.sanctionedLoad,
+    providerCode: bill.providerCode,
+  });
 }

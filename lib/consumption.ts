@@ -72,3 +72,16 @@ function findWarning(
 
   return null;
 }
+
+/** Bills cover a calendar month, give or take the day the meter reader comes. */
+export const BILLING_CYCLE_DAYS = 30;
+
+/** Fewer days than this say more about one hot afternoon than about the month. */
+const MIN_DAYS_TO_PROJECT = 3;
+
+/** Units the full cycle will come to at the current pace; null when that is a guess. */
+export function projectCycleUnits({ unitsPerDay, daysElapsed }: Consumption): number | null {
+  if (unitsPerDay === null || unitsPerDay <= 0 || daysElapsed === null) return null;
+  if (daysElapsed < MIN_DAYS_TO_PROJECT || daysElapsed >= BILLING_CYCLE_DAYS) return null;
+  return Math.round(unitsPerDay * BILLING_CYCLE_DAYS);
+}

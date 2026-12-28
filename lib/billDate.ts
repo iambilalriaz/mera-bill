@@ -98,3 +98,14 @@ export function formatBillDate(raw: string | undefined | null): string {
   if (!parsed) return raw?.trim() || "N/A";
   return format(parsed, "d MMM yyyy");
 }
+
+/** "today", "yesterday", "5 days ago", then a plain date once that stops helping. */
+export function formatDaysAgo(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso);
+  if (!isValid(date)) return "earlier";
+
+  const days = differenceInCalendarDays(now, date);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  return days < 14 ? `${days} days ago` : format(date, "d MMM yyyy");
+}
