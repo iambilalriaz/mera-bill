@@ -2,6 +2,8 @@
 
 import {
   BillProviderError,
+  type BillChallenge,
+  type BillChallengeAnswer,
   type BillChargeLine,
   type BillHistoryEntry,
   type UtilityBillData,
@@ -9,7 +11,7 @@ import {
 
 /**
  * On-device counterpart to lib/providers/pitc.ts, used only inside the Capacitor app
- * (see BillScreen.tsx's Capacitor.isNativePlatform() branch).
+ * (see lib/billLookup.ts's Capacitor.isNativePlatform() branch).
  *
  * bill.pitc.com.pk accepts connections only from Pakistani IP space (measured
  * unreachable from 25+ nodes worldwide — see README). A server hosted anywhere else
@@ -24,6 +26,10 @@ import {
  * layer's own cookie jar. No manual Set-Cookie/Cookie shuttling like the server
  * version does, and no undici Agent/ProxyAgent — there's no geo-fence to route around
  * once the request originates on a Pakistani device.
+ *
+ * The portal's captcha splits a lookup in two, as on the server: openChallengeNative
+ * hands the image to the user, fetchBillNative submits what they typed. The image is
+ * tied to the session in that same cookie jar, so only the latest challenge is valid.
  *
  * Parsing is reimplemented here with DOMParser/querySelectorAll instead of cheerio:
  * cheerio depends on Node built-ins with no guaranteed browser/WebView bundle, and
@@ -152,16 +158,16 @@ function networkError(cause: unknown, label: string): BillProviderError {
   );
 }
 
-/**
- * GET the search page, then POST the reference number. No manual cookie handling and
- * no explicit redirect handling — both are done for us here (see module comment).
- */
-async function fetchBillHtml(config: PitcNativeConfig, referenceNo: string): Promise<string> {
-  const url = portalUrl(config);
-
-  let searchHtml: string;
+/** One portal request, with transport and HTTP failures reported in the user's terms. */
+async function portalRequest<T>(
+  config: PitcNativeConfig,
+  url: string,
+  init: RequestInit,
+  read: (response: Response) => Promise<T>,
+): Promise<T> {
   try {
     const response = await fetch(url, {
+      ...init,
       cache: "no-store",
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
@@ -171,11 +177,29 @@ async function fetchBillHtml(config: PitcNativeConfig, referenceNo: string): Pro
         `The ${config.label} bill portal returned an error (HTTP ${response.status}). Please try again later.`,
       );
     }
-    searchHtml = await response.text();
+    return await read(response);
   } catch (cause) {
     if (cause instanceof BillProviderError) throw cause;
     throw networkError(cause, config.label);
   }
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * GET the search page, then the captcha image issued to that session. No manual cookie
+ * handling — it is done for us here (see module comment).
+ */
+async function fetchChallenge(config: PitcNativeConfig): Promise<BillChallenge> {
+  const url = portalUrl(config);
+  const searchHtml = await portalRequest(config, url, {}, (response) => response.text());
 
   const searchDoc = new DOMParser().parseFromString(searchHtml, "text/html");
   const fields: Record<string, string> = {};
@@ -184,42 +208,56 @@ async function fetchBillHtml(config: PitcNativeConfig, referenceNo: string): Pro
     if (name) fields[name] = el.getAttribute("value") ?? "";
   });
 
+  const captchaSrc = searchDoc.querySelector("#captchaImage")?.getAttribute("src") ?? "";
+
   // Without these the postback is rejected and we silently get the search page back.
-  if (!fields.__VIEWSTATE || !fields.__RequestVerificationToken) {
+  if (!fields.__VIEWSTATE || !fields.__RequestVerificationToken || !captchaSrc) {
     throw new BillProviderError(
       "parse",
       `The ${config.label} bill portal did not load as expected. Please try again later or enter your readings manually.`,
-      { missingFields: ["__VIEWSTATE", "__RequestVerificationToken"].filter((f) => !fields[f]) },
+      {
+        missingFields: [
+          ...["__VIEWSTATE", "__RequestVerificationToken"].filter((f) => !fields[f]),
+          ...(captchaSrc ? [] : ["captchaImage"]),
+        ],
+      },
     );
   }
+
+  const image = await portalRequest(config, new URL(captchaSrc, url).href, {}, async (response) =>
+    blobToDataUrl(await response.blob()),
+  );
+
+  return { image, session: JSON.stringify(fields) };
+}
+
+/** POST the search form. Redirects to the bill are followed for us. */
+async function fetchBillHtml(
+  config: PitcNativeConfig,
+  referenceNo: string,
+  answer: BillChallengeAnswer,
+): Promise<string> {
+  const fields: Record<string, string> = JSON.parse(answer.session);
 
   const body = new URLSearchParams({
     ...fields,
     rbSearchByList: "refno",
     searchTextBox: referenceNo,
+    captchaInput: answer.code,
     btnSearch: "Search",
   });
 
-  try {
-    const response = await fetch(url, {
+  return portalRequest(
+    config,
+    portalUrl(config),
+    {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: body.toString(),
       redirect: "follow",
-      cache: "no-store",
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      throw new BillProviderError(
-        "network",
-        `The ${config.label} bill portal returned an error (HTTP ${response.status}). Please try again later.`,
-      );
-    }
-    return await response.text();
-  } catch (cause) {
-    if (cause instanceof BillProviderError) throw cause;
-    throw networkError(cause, config.label);
-  }
+    },
+    (response) => response.text(),
+  );
 }
 
 function parseBillHtml(
@@ -228,6 +266,15 @@ function parseBillHtml(
   config: PitcNativeConfig,
 ): UtilityBillData {
   const doc = new DOMParser().parseFromString(html, "text/html");
+
+  // A rejected code also returns the search form, so it has to be told apart from a
+  // reference number that matched nothing.
+  if (/captcha/i.test(text(doc.querySelector("#ua")))) {
+    throw new BillProviderError(
+      "captcha",
+      "That code did not match the image. Please enter the new one.",
+    );
+  }
 
   // No meter grid at all means the portal bounced us back to the search form,
   // rather than the markup having changed underneath us.
@@ -283,11 +330,10 @@ function parseBillHtml(
   };
 }
 
-/** Entry point used by BillScreen when running inside the Capacitor app. */
-export async function fetchBillNative(
+function resolveLookup(
   providerCode: string,
   referenceNo: string,
-): Promise<UtilityBillData> {
+): { config: PitcNativeConfig; normalized: string } {
   const code = providerCode?.trim().toLowerCase();
   const label = NATIVE_PROVIDER_LABELS[code];
   if (!label) {
@@ -306,6 +352,23 @@ export async function fetchBillNative(
     );
   }
 
-  const html = await fetchBillHtml(config, normalized);
+  return { config, normalized };
+}
+
+/** Entry points used by lib/billLookup.ts when running inside the Capacitor app. */
+export async function openChallengeNative(
+  providerCode: string,
+  referenceNo: string,
+): Promise<BillChallenge> {
+  return fetchChallenge(resolveLookup(providerCode, referenceNo).config);
+}
+
+export async function fetchBillNative(
+  providerCode: string,
+  referenceNo: string,
+  answer: BillChallengeAnswer,
+): Promise<UtilityBillData> {
+  const { config, normalized } = resolveLookup(providerCode, referenceNo);
+  const html = await fetchBillHtml(config, normalized, answer);
   return parseBillHtml(html, normalized, config);
 }

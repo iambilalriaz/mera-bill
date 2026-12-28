@@ -80,8 +80,9 @@ bundled static export — the app has server-rendered routes and API endpoints a
 export can't carry, so the shell just loads the real site. The only thing that changes
 on-device is how the bill lookup itself is made:
 
-- **On the web**, `BillScreen` calls `POST /api/bill`, which runs `lib/providers/pitc.ts`
-  server-side (the proxy-routed path above).
+- **On the web**, `lib/billLookup.ts` calls `POST /api/bill/challenge` and then
+  `POST /api/bill`, which run `lib/providers/pitc.ts` server-side (the proxy-routed path
+  above).
 - **Inside the native app** (`Capacitor.isNativePlatform()`), it calls
   `lib/providers/pitcNative.ts` instead, which fetches `bill.pitc.com.pk` directly from
   the device using Capacitor's native HTTP layer. Native networking isn't subject to the
@@ -113,6 +114,8 @@ screen are generated from `assets/` with `npx capacitor-assets generate --androi
 | `lib/providers/registry.ts` | `getProvider(code)` factory — the only file that knows which adapters exist |
 | `lib/providers/catalog.ts` | DISCO list for the dropdown; `enabled` is derived from the registry |
 | `capacitor.config.ts` / `android/` | The Android app shell — see "Native app" above |
+| `lib/billLookup.ts` | The two lookup steps for the UI — picks the API or the on-device flow |
+| `components/CaptchaCard.tsx` | Shows the portal's captcha for the user to answer |
 | `lib/billDate.ts` | Parses the `"30 JUN 26"` bill date format; returns `null` rather than throwing |
 | `lib/consumption.ts` | Units consumed, days elapsed, units/day, and the "this looks wrong" warnings |
 | `lib/meterVision.ts` | Gemini call + strict JSON parsing of the meter reading |
@@ -120,7 +123,8 @@ screen are generated from `assets/` with `npx capacitor-assets generate --androi
 | `lib/tariffs/mepcoA1Residential.ts` | The NEPRA rates, transcribed. Edit here when the tariff is revised |
 | `lib/tariffs/index.ts` | `getSchedule(providerCode)` — which schedule applies to a bill |
 | `lib/searchHistory.ts` | Recently looked-up bills, in localStorage. Defensive on every read |
-| `app/api/bill` | `POST { providerCode, referenceNo }` → `UtilityBillData` |
+| `app/api/bill/challenge` | `POST { providerCode, referenceNo }` → `{ image, session }` |
+| `app/api/bill` | `POST { providerCode, referenceNo, session, code }` → `UtilityBillData` |
 | `app/api/extract-reading` | `POST multipart/form-data` with `image` → `{ reading, confidence, rawText, meterType }` |
 
 `app/page.tsx` is a server component so the provider list comes from the registry
@@ -142,18 +146,25 @@ then register it in `lib/providers/registry.ts`. The dropdown entry switches fro
 "coming soon" to selectable on its own — the catalog reads `enabled` from the registry.
 
 A DISCO on its own portal instead implements `BillProvider` (`code`, `label`,
-`fetchBill`) directly; the registry does not care which route a provider took.
+`openChallenge`, `fetchBill`) directly; the registry does not care which route a provider took.
 
 ## How the PITC portal fetch works
 
 `GET /<code>bill/general?refno=X` does **not** work on its own — it 302s back to the
-search page. The bill is only served to a session that has submitted the search form.
-So `lib/providers/pitc.ts`:
+search page. The bill is only served to a session that has submitted the search form,
+and since December 2026 that form carries a captcha. So a lookup has two halves in
+`lib/providers/pitc.ts`, with the user in between:
 
 1. `GET /<code>bill` — collects the `ASP.NET_SessionId` and `__RequestVerificationToken`
    cookies plus the WebForms hidden fields (`__VIEWSTATE`, `__EVENTVALIDATION`, …).
-2. `POST /<code>bill` — replays those fields with `searchTextBox=<referenceNo>`.
-3. Follows the redirect to `/general?refno=…` carrying the cookies, and parses that.
+2. `GET /CaptchaImageHandler.ashx` with those cookies — the image, shown to the user.
+3. `POST /<code>bill` — replays the fields with `searchTextBox=<referenceNo>` and
+   `captchaInput=<what the user typed>`.
+4. Follows the redirect to `/general?refno=…` carrying the cookies, and parses that.
+
+The code only counts for the session that issued it, so the cookies and fields go to the
+browser with the image and come back with the answer (serverless instances share no
+memory). The user always answers the captcha: the app does not try to read it.
 
 Dropping any hidden field makes the portal silently return the search page again,
 which surfaces as "no bill found" rather than an error — worth knowing when debugging.
@@ -199,8 +210,9 @@ protected's first band. That over-states such a bill rather than under-stating i
 | --- | --- |
 | Reference number isn't 10–20 digits | 400, before any network call |
 | Unknown provider code | 400 naming the providers that do work |
+| Wrong or expired captcha code | 422 with kind `captcha`; the UI loads a new image and says why |
 | No bill for that reference number | 404 — the portal returns its search page, which the parser detects |
-| Portal unreachable / slow | 502 after a 20s timeout (per request; a lookup makes two) |
+| Portal unreachable / slow | 502 after a 20s timeout (per request; a lookup makes four) |
 | Bill page markup changed | 502, and the missing field names are logged server-side |
 | Gemini returns no reading | 422 with `suggestManualEntry`, and the UI offers manual entry |
 | Gemini low confidence | 200 — the reading is shown as editable with a warning, never blocked |
@@ -215,7 +227,7 @@ protected's first band. That over-states such a bill rather than under-stating i
 - Verified end to end against real MEPCO and LESCO bills. FESCO uses the identical
   portal and parses the same markup, but has not been checked against a real FESCO
   reference number yet.
-- A lookup costs two requests to the portal, so it takes a few seconds. There is no
+- A lookup costs four requests to the portal, so it takes a few seconds. There is no
   caching — if this ever gets traffic, cache the session rather than the bill.
 - Bills are fetched server-side, so the browser never calls the DISCO portal directly.
 - No database. Search history lives in the browser's localStorage and belongs to the

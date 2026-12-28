@@ -1,18 +1,28 @@
 "use client";
 
-import { Capacitor } from "@capacitor/core";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fetchBill, openChallenge } from "@/lib/billLookup";
 import { calculateConsumption } from "@/lib/consumption";
-import { fetchBillNative } from "@/lib/providers/pitcNative";
-import { BillProviderError, type UtilityBillData } from "@/lib/providers/types";
+import {
+  BillProviderError,
+  type BillChallenge,
+  type UtilityBillData,
+} from "@/lib/providers/types";
 import { rememberSearch } from "@/lib/searchHistory";
 import { AppShell } from "./AppShell";
 import { BillSummaryCard } from "./BillSummaryCard";
 import { BillSummarySkeleton } from "./BillSummarySkeleton";
+import { CaptchaCard } from "./CaptchaCard";
 import { ConsumptionCard } from "./ConsumptionCard";
 import { CurrentReadingCard, type ReadingMode } from "./CurrentReadingCard";
 import { EstimatedBillCard } from "./EstimatedBillCard";
 import { Alert, Button, Card } from "./ui";
+
+function messageFor(error: unknown): string {
+  return error instanceof BillProviderError
+    ? error.message
+    : "Something went wrong while fetching your bill. Please try again.";
+}
 
 export function BillScreen({
   providerCode,
@@ -23,61 +33,77 @@ export function BillScreen({
 }) {
   const [bill, setBill] = useState<UtilityBillData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [challenge, setChallenge] = useState<BillChallenge | null>(null);
+  const [captchaError, setCaptchaError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  /** Identifies the newest request, so a slower, older one cannot overwrite it. */
+  const latestRequest = useRef(0);
 
   const [mode, setMode] = useState<ReadingMode>("photo");
   const [currentReading, setCurrentReading] = useState<number | null>(null);
 
-  const fetchBill = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    setBill(null);
-    setCurrentReading(null);
+  /** Starts the lookup over with a new image; `reason` says why the last one failed. */
+  const loadChallenge = useCallback(
+    async (reason: string | null = null) => {
+      const requestId = ++latestRequest.current;
+      setError(null);
+      setBill(null);
+      setCurrentReading(null);
+      setChallenge(null);
+      setSubmitting(false);
+      setCaptchaError(reason);
 
+      try {
+        const next = await openChallenge(providerCode, referenceNo);
+        if (requestId === latestRequest.current) setChallenge(next);
+      } catch (err) {
+        if (requestId === latestRequest.current) setError(messageFor(err));
+      }
+    },
+    [providerCode, referenceNo],
+  );
+
+  useEffect(() => {
     // Recorded before the fetch, so a bill that fails to load is still one tap away
     // from being retried rather than retyped.
     rememberSearch({ providerCode, referenceNo });
+    void loadChallenge();
+
+    return () => {
+      latestRequest.current += 1;
+    };
+  }, [providerCode, referenceNo, loadChallenge]);
+
+  async function submitCode(code: string) {
+    if (!challenge) return;
+
+    const requestId = ++latestRequest.current;
+    setSubmitting(true);
+    setCaptchaError(null);
 
     try {
-      // Inside the native app, the portal is reachable directly from the device —
-      // see lib/providers/pitcNative.ts for why that path exists and /api/bill
-      // (server-side) does not work there. On the web, nothing changes.
-      let fetched: UtilityBillData;
-      if (Capacitor.isNativePlatform()) {
-        fetched = await fetchBillNative(providerCode, referenceNo);
-      } else {
-        const response = await fetch("/api/bill", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ providerCode, referenceNo }),
-        });
-        const data = await response.json();
-
-        if (!response.ok) {
-          setError(data.error ?? "Could not fetch that bill.");
-          return;
-        }
-        fetched = data as UtilityBillData;
-      }
+      const fetched = await fetchBill(providerCode, referenceNo, {
+        session: challenge.session,
+        code,
+      });
+      if (requestId !== latestRequest.current) return;
 
       setBill(fetched);
       // The consumer name only exists once the bill is back; fold it in so the
       // history entry stops being an anonymous number.
       rememberSearch({ providerCode, referenceNo, consumerName: fetched.consumerName });
     } catch (err) {
-      setError(
-        err instanceof BillProviderError
-          ? err.message
-          : "Could not reach the server. Please check your connection and try again.",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [providerCode, referenceNo]);
+      if (requestId !== latestRequest.current) return;
 
-  useEffect(() => {
-    void fetchBill();
-  }, [fetchBill]);
+      // A code works once, so a wrong one always needs a new image.
+      if (err instanceof BillProviderError && err.kind === "captcha") {
+        void loadChallenge(err.message);
+        return;
+      }
+      setError(messageFor(err));
+    }
+    setSubmitting(false);
+  }
 
   // One source of truth for the numbers, shared by the consumption and cost cards.
   const consumption = useMemo(
@@ -97,18 +123,29 @@ export function BillScreen({
   return (
     <AppShell
       title="Your bill"
-      subtitle={loading ? "Fetching from the DISCO portal…" : undefined}
+      subtitle={submitting ? "Fetching from the DISCO portal…" : undefined}
       back={{ href: "/", label: "All bills" }}
     >
-      {loading && <BillSummarySkeleton />}
+      {!bill && !error && (
+        <CaptchaCard
+          key={challenge?.session ?? "loading"}
+          image={challenge?.image ?? null}
+          error={captchaError}
+          submitting={submitting}
+          onSubmit={(code) => void submitCode(code)}
+          onRefresh={() => void loadChallenge()}
+        />
+      )}
 
-      {error && !loading && (
+      {submitting && <BillSummarySkeleton />}
+
+      {error && (
         <Card>
           <Alert tone="error" title="Could not load this bill">
             {error}
           </Alert>
           <div className="mt-4">
-            <Button variant="secondary" onClick={() => void fetchBill()}>
+            <Button variant="secondary" onClick={() => void loadChallenge()}>
               Try again
             </Button>
           </div>
