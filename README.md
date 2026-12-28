@@ -80,8 +80,9 @@ bundled static export — the app has server-rendered routes and API endpoints a
 export can't carry, so the shell just loads the real site. The only thing that changes
 on-device is how the bill lookup itself is made:
 
-- **On the web**, `BillScreen` calls `POST /api/bill`, which runs `lib/providers/pitc.ts`
-  server-side (the proxy-routed path above).
+- **On the web**, `lib/billLookup.ts` calls `POST /api/bill/challenge` and then
+  `POST /api/bill`, which run `lib/providers/pitc.ts` server-side (the proxy-routed path
+  above).
 - **Inside the native app** (`Capacitor.isNativePlatform()`), it calls
   `lib/providers/pitcNative.ts` instead, which fetches `bill.pitc.com.pk` directly from
   the device using Capacitor's native HTTP layer. Native networking isn't subject to the
@@ -113,20 +114,39 @@ screen are generated from `assets/` with `npx capacitor-assets generate --androi
 | `lib/providers/registry.ts` | `getProvider(code)` factory — the only file that knows which adapters exist |
 | `lib/providers/catalog.ts` | DISCO list for the dropdown; `enabled` is derived from the registry |
 | `capacitor.config.ts` / `android/` | The Android app shell — see "Native app" above |
+| `lib/billLookup.ts` | The two lookup steps for the UI — picks the API or the on-device flow |
+| `components/bill/` | The bill screen: captcha lookup, the bill, this month's use, the history chart |
+| `components/ui.tsx` | Buttons, panels, fields — every screen is built from these |
+| `app/globals.css` / `tailwind.config.ts` | Colour tokens by role, one set each for light and dark. Ultramarine is the bill and every action, tangerine is current use, lime is the one thing to look at first |
+| `app/fonts/` | Big Shoulders for figures and headings, Hanken Grotesk for text. Served by the app itself |
+| `components/home/` | The welcome screen, and the dashboard once a meter is saved |
+| `lib/theme.ts` / `lib/themeScript.ts` | Light, dark or automatic; the script applies it before first paint |
+| `lib/navigation.ts` | Keeps the history in the shape the back button needs — see below |
+| `lib/usage.ts` | The bill history as chart points and summary figures |
 | `lib/billDate.ts` | Parses the `"30 JUN 26"` bill date format; returns `null` rather than throwing |
 | `lib/consumption.ts` | Units consumed, days elapsed, units/day, and the "this looks wrong" warnings |
 | `lib/meterVision.ts` | Gemini call + strict JSON parsing of the meter reading |
 | `lib/billEstimate.ts` | Category detection, energy + fixed charges, and the quoted range |
 | `lib/tariffs/mepcoA1Residential.ts` | The NEPRA rates, transcribed. Edit here when the tariff is revised |
 | `lib/tariffs/index.ts` | `getSchedule(providerCode)` — which schedule applies to a bill |
-| `lib/searchHistory.ts` | Recently looked-up bills, in localStorage. Defensive on every read |
-| `app/api/bill` | `POST { providerCode, referenceNo }` → `UtilityBillData` |
+| `lib/meters.ts` | Saved meters with their last bill and readings, in localStorage. Defensive on every read |
+| `app/api/bill/challenge` | `POST { providerCode, referenceNo }` → `{ image, session }` |
+| `app/api/bill` | `POST { providerCode, referenceNo, session, code }` → `UtilityBillData` |
 | `app/api/extract-reading` | `POST multipart/form-data` with `image` → `{ reading, confidence, rawText, meterType }` |
 
 `app/page.tsx` is a server component so the provider list comes from the registry
 without pulling the server-only parsing code (cheerio) into the client bundle. The
-estimate needs no server call at all: the rates are public and the arithmetic is
-small, so pressing "Get estimated bill" is instant.
+estimate needs no server call at all: the rates are public and the arithmetic is small.
+
+**Saved bills.** Every portal lookup costs the user a captcha, so the last bill of each
+meter is stored on the device and opens instantly. The refresh button fetches a new one.
+
+**The back button.** Tabs replace each other in the history and Home steps back to the
+existing entry, so back always goes bill → list, tab → home. An open sheet adds an entry
+of its own, so back closes it first. The Android app walks that same history in
+`MainActivity.java` and asks for a second press before leaving; without that code
+Capacitor closes the app on the first press. Changes there need a new APK, unlike the
+rest of the app, which updates with the site.
 
 ## Adding another DISCO
 
@@ -142,18 +162,25 @@ then register it in `lib/providers/registry.ts`. The dropdown entry switches fro
 "coming soon" to selectable on its own — the catalog reads `enabled` from the registry.
 
 A DISCO on its own portal instead implements `BillProvider` (`code`, `label`,
-`fetchBill`) directly; the registry does not care which route a provider took.
+`openChallenge`, `fetchBill`) directly; the registry does not care which route a provider took.
 
 ## How the PITC portal fetch works
 
 `GET /<code>bill/general?refno=X` does **not** work on its own — it 302s back to the
-search page. The bill is only served to a session that has submitted the search form.
-So `lib/providers/pitc.ts`:
+search page. The bill is only served to a session that has submitted the search form,
+and since December 2026 that form carries a captcha. So a lookup has two halves in
+`lib/providers/pitc.ts`, with the user in between:
 
 1. `GET /<code>bill` — collects the `ASP.NET_SessionId` and `__RequestVerificationToken`
    cookies plus the WebForms hidden fields (`__VIEWSTATE`, `__EVENTVALIDATION`, …).
-2. `POST /<code>bill` — replays those fields with `searchTextBox=<referenceNo>`.
-3. Follows the redirect to `/general?refno=…` carrying the cookies, and parses that.
+2. `GET /CaptchaImageHandler.ashx` with those cookies — the image, shown to the user.
+3. `POST /<code>bill` — replays the fields with `searchTextBox=<referenceNo>` and
+   `captchaInput=<what the user typed>`.
+4. Follows the redirect to `/general?refno=…` carrying the cookies, and parses that.
+
+The code only counts for the session that issued it, so the cookies and fields go to the
+browser with the image and come back with the answer (serverless instances share no
+memory). The user always answers the captcha: the app does not try to read it.
 
 Dropping any hidden field makes the portal silently return the search page again,
 which surfaces as "no bill found" rather than an error — worth knowing when debugging.
@@ -199,8 +226,9 @@ protected's first band. That over-states such a bill rather than under-stating i
 | --- | --- |
 | Reference number isn't 10–20 digits | 400, before any network call |
 | Unknown provider code | 400 naming the providers that do work |
+| Wrong or expired captcha code | 422 with kind `captcha`; the UI loads a new image and says why |
 | No bill for that reference number | 404 — the portal returns its search page, which the parser detects |
-| Portal unreachable / slow | 502 after a 20s timeout (per request; a lookup makes two) |
+| Portal unreachable / slow | 502 after a 20s timeout (per request; a lookup makes four) |
 | Bill page markup changed | 502, and the missing field names are logged server-side |
 | Gemini returns no reading | 422 with `suggestManualEntry`, and the UI offers manual entry |
 | Gemini low confidence | 200 — the reading is shown as editable with a warning, never blocked |
@@ -208,18 +236,19 @@ protected's first band. That over-states such a bill rather than under-stating i
 | Bill reading date unparseable | Units still computed; days and average show "N/A" |
 | Reading lower than the bill, or implausibly high | Soft warning, results still shown |
 | Bill omits `SAN LOAD` | Fixed charges assume 1 kW rather than failing the estimate |
-| localStorage unavailable or corrupt | Search history degrades to empty; lookups still work |
+| localStorage unavailable or corrupt | Saved meters degrade to empty; lookups still work |
+| Android app opened offline | `public/offline.html`, bundled in the APK, with a retry |
 
 ## Notes / limitations
 
 - Verified end to end against real MEPCO and LESCO bills. FESCO uses the identical
   portal and parses the same markup, but has not been checked against a real FESCO
   reference number yet.
-- A lookup costs two requests to the portal, so it takes a few seconds. There is no
-  caching — if this ever gets traffic, cache the session rather than the bill.
+- A lookup costs four requests to the portal, so it takes a few seconds. There is no
+  server-side caching; the device keeps the last bill it fetched.
 - Bills are fetched server-side, so the browser never calls the DISCO portal directly.
-- No database. Search history lives in the browser's localStorage and belongs to the
-  device, not to an account.
+- No database. Saved meters, bills and readings live in the browser's localStorage and
+  belong to the device, not to an account.
 - `SAN LOAD` is read by searching the bill page for the label rather than by a fixed
   selector, because we have not pinned down its markup against a real bill. It has
   not been confirmed against live HTML — if fixed charges look wrong, check this

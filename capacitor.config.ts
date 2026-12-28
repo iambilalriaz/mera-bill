@@ -16,6 +16,7 @@ const config: CapacitorConfig = {
   server: {
     url: "https://mera-bill.vercel.app",
     cleartext: false,
+    errorPath: "offline.html",
   },
   plugins: {
     CapacitorHttp: {

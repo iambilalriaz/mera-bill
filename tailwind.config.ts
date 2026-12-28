@@ -1,67 +1,76 @@
 import type { Config } from "tailwindcss";
 
+/** Colours live in app/globals.css as RGB channels, so one class serves both themes. */
+const token = (name: string) => `rgb(var(--${name}) / <alpha-value>)`;
+
 /**
- * Two ramps, deliberately: `ink` for every neutral and `brand` for anything the
- * user can act on. Naming them by role rather than by hue is what keeps the app
- * looking like one product — a component asks for `brand-600` and gets the accent,
- * wherever the accent happens to land.
+ * Tokens are named by role, never by hue, so a component is right in light and dark
+ * without a second set of classes. The three brand colours have fixed jobs:
  *
- * `ink` is a cool neutral rather than pure grey, so text and surfaces sit together
- * instead of looking washed out next to the brand teal.
+ * - primary (ultramarine): the bill itself, and anything the user can act on
+ * - secondary (tangerine): what is being used right now
+ * - accent (lime): the one thing on screen to look at first
  */
 const config: Config = {
   content: ["./app/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}", "./lib/**/*.{ts,tsx}"],
   theme: {
     extend: {
       colors: {
-        ink: {
-          50: "#f6f8fb",
-          100: "#eef1f7",
-          200: "#dde3ec",
-          300: "#c1cbda",
-          400: "#93a1b8",
-          500: "#6c7b95",
-          600: "#4f5e77",
-          700: "#3d4a60",
-          800: "#2a3446",
-          900: "#161e2c",
-          950: "#0b111c",
+        canvas: token("canvas"),
+        surface: token("surface"),
+        sunken: token("sunken"),
+        /** The chosen segment, raised off `sunken` in both themes. */
+        selected: token("selected"),
+        line: { DEFAULT: token("line"), strong: token("line-strong") },
+        content: token("content"),
+        muted: token("muted"),
+        faint: token("faint"),
+        primary: {
+          DEFAULT: token("primary"),
+          /** Shapes drawn on top of a primary card. */
+          bright: token("primary-bright"),
+          /** Primary as text, icons and chart marks, legible on a surface. */
+          ink: token("primary-ink"),
+          soft: token("primary-soft"),
+          rest: token("primary-rest"),
         },
-        brand: {
-          50: "#eefbf6",
-          100: "#d2f5e7",
-          200: "#a8e9d2",
-          300: "#71d7b7",
-          400: "#3cbe99",
-          500: "#18a37e",
-          600: "#0a8365",
-          700: "#096953",
-          800: "#0a5443",
-          900: "#094638",
+        secondary: {
+          DEFAULT: token("secondary"),
+          bright: token("secondary-bright"),
+          on: token("secondary-on"),
+          soft: token("secondary-soft"),
         },
+        accent: { DEFAULT: token("accent"), on: token("accent-on") },
+        ink: token("ink"),
+        warn: { DEFAULT: token("warn"), soft: token("warn-soft") },
+        danger: { DEFAULT: token("danger"), soft: token("danger-soft") },
       },
+      borderRadius: { control: "16px", card: "26px" },
+      boxShadow: { card: "var(--card-shadow)" },
       fontFamily: {
         sans: ["var(--font-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
-        mono: ["ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
+        digits: ["var(--font-digits)", "var(--font-sans)", "system-ui", "sans-serif"],
       },
-      boxShadow: {
-        // One soft, low-contrast elevation used everywhere, plus a lifted variant
-        // for pressable surfaces. More than two would read as noise.
-        card: "0 1px 2px rgba(11, 17, 28, 0.04), 0 4px 16px -6px rgba(11, 17, 28, 0.10)",
-        lift: "0 2px 4px rgba(11, 17, 28, 0.05), 0 12px 28px -10px rgba(11, 17, 28, 0.18)",
-      },
+      // Opacity and transform only: both run on the compositor, so they stay smooth on
+      // the low-end phones most lookups come from.
       keyframes: {
-        shimmer: {
-          "100%": { transform: "translateX(100%)" },
-        },
-        "fade-up": {
-          "0%": { opacity: "0", transform: "translateY(6px)" },
-          "100%": { opacity: "1", transform: "translateY(0)" },
+        rise: { from: { opacity: "0", transform: "translateY(18px) scale(0.98)" } },
+        grow: { from: { transform: "scaleY(0)" } },
+        fill: { from: { transform: "scaleX(0)" } },
+        "sheet-up": { from: { transform: "translateY(48px)", opacity: "0" } },
+        pulse: { "50%": { opacity: "0.45" } },
+        "disc-mark": {
+          from: { transform: "translateX(-20px)" },
+          to: { transform: "translateX(280px)" },
         },
       },
       animation: {
-        shimmer: "shimmer 1.6s infinite",
-        "fade-up": "fade-up 0.28s ease-out both",
+        rise: "rise 380ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards",
+        grow: "grow 600ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards",
+        fill: "fill 800ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards",
+        "sheet-up": "sheet-up 260ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+        pulse: "pulse 1.4s ease-in-out infinite",
+        "disc-mark": "disc-mark 2.6s linear infinite",
       },
     },
   },

@@ -48,12 +48,35 @@ export type UtilityBillData = {
   billHistory: BillHistoryEntry[];
 };
 
+/**
+ * The portal's own "enter the code from the image" step. It is shown to the person
+ * looking up the bill and answered by them — we never read the image ourselves.
+ */
+export type BillChallenge = {
+  /** The captcha as a data: URL, ready for an <img>. */
+  image: string;
+  /**
+   * Opaque portal session the image belongs to. A code is only valid for the session
+   * that issued it, so this has to come back with the answer.
+   */
+  session: string;
+};
+
+export type BillChallengeAnswer = {
+  session: string;
+  /** What the user typed for the image. */
+  code: string;
+};
+
 export type BillProvider = {
   /** Lowercase code this adapter is registered under. */
   code: string;
   /** Human-readable name shown in the UI, e.g. "MEPCO". */
   label: string;
-  fetchBill(referenceNo: string): Promise<UtilityBillData>;
+  /** Step 1. Takes the reference number so a malformed one fails before the captcha. */
+  openChallenge(referenceNo: string): Promise<BillChallenge>;
+  /** Step 2. */
+  fetchBill(referenceNo: string, answer: BillChallengeAnswer): Promise<UtilityBillData>;
 };
 
 /** Why a bill lookup failed, so the API route can pick a sensible HTTP status. */
@@ -62,6 +85,8 @@ export type BillErrorKind =
   | "unknown_provider"
   | "network"
   | "not_found"
+  /** The captcha code was wrong or expired; a fresh challenge is needed. */
+  | "captcha"
   | "parse";
 
 export class BillProviderError extends Error {

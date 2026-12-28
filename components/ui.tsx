@@ -1,156 +1,248 @@
 import type { LucideIcon } from "lucide-react";
-import { Loader2 } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 
 /**
- * The shared visual vocabulary. Every screen is built from these, which is what
- * stops one section drifting away from the rest: a card is only ever a `Card`, and
- * changing what a card looks like is a change here rather than in nine files.
- *
- * `tone`/`variant` props rather than className overrides, because two utilities of
- * the same specificity resolve by stylesheet order, not by intent.
+ * The shared vocabulary. Screens are built from these, so changing how a card or a
+ * button looks is a change here rather than in a dozen files. Variants are props, not
+ * className overrides: two utilities of equal specificity resolve by stylesheet order.
  */
-
-const CARD_TONES = {
-  light: "border-white/70 bg-white shadow-card",
-  /** The one dark surface, reserved for the headline result. */
-  dark: "border-ink-900 bg-ink-950 text-white shadow-lift",
-} as const;
-
-export function Card({
-  children,
-  tone = "light",
-  className = "",
-}: {
-  children: React.ReactNode;
-  tone?: keyof typeof CARD_TONES;
-  className?: string;
-}) {
-  return (
-    <section className={`rounded-3xl border p-5 sm:p-6 ${CARD_TONES[tone]} ${className}`}>
-      {children}
-    </section>
-  );
-}
-
-/**
- * A card that navigates. Rendered as a button/anchor by the caller — this only
- * supplies the pressable surface treatment so every tappable card feels the same.
- */
-export const interactiveCardClass =
-  "block w-full rounded-3xl border border-white/70 bg-white p-4 text-left shadow-card transition duration-200 hover:-translate-y-0.5 hover:shadow-lift active:translate-y-0 active:shadow-card focus-ring";
-
-/**
- * Section heading. Takes either a numbered step or an icon: the numbers carry the
- * "do this next" sequence, and sections outside that sequence get an icon instead
- * so they do not look like a step the user has skipped.
- */
-export function SectionHeader({
-  title,
-  subtitle,
-  step,
-  icon: Icon,
-  action,
-}: {
-  title: string;
-  subtitle?: string;
-  step?: number;
-  icon?: LucideIcon;
-  action?: React.ReactNode;
-}) {
-  const marker =
-    step !== undefined ? (
-      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink-900 text-xs font-semibold text-white">
-        {step}
-      </span>
-    ) : Icon ? (
-      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-700">
-        <Icon className="h-4 w-4" aria-hidden="true" />
-      </span>
-    ) : null;
-
-  return (
-    <header className="mb-5 flex items-start justify-between gap-3">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2.5">
-          {marker}
-          <h2 className="truncate text-[15px] font-semibold tracking-tight text-ink-900">
-            {title}
-          </h2>
-        </div>
-        {subtitle && <p className="mt-2 text-sm leading-relaxed text-ink-500">{subtitle}</p>}
-      </div>
-      {action}
-    </header>
-  );
-}
 
 const BUTTON_VARIANTS = {
-  primary:
-    "bg-brand-600 text-white shadow-sm hover:bg-brand-700 active:bg-brand-800 disabled:bg-ink-200 disabled:text-ink-400 disabled:shadow-none",
-  secondary:
-    "bg-ink-900 text-white shadow-sm hover:bg-ink-800 active:bg-ink-950 disabled:bg-ink-200 disabled:text-ink-400 disabled:shadow-none",
-  subtle:
-    "bg-ink-100 text-ink-700 hover:bg-ink-200 active:bg-ink-300 disabled:bg-ink-100 disabled:text-ink-300",
+  primary: "bg-primary text-white hover:bg-primary-bright",
+  secondary: "bg-sunken text-content hover:bg-line",
+  accent: "bg-accent text-accent-on hover:brightness-95",
+  danger: "bg-danger-soft text-danger hover:brightness-95",
 } as const;
+
+export type ButtonVariant = keyof typeof BUTTON_VARIANTS;
+
+/** Shared with links that look like buttons. */
+export function buttonClass(variant: ButtonVariant = "primary", fullWidth = false): string {
+  return `inline-flex min-h-[52px] items-center justify-center gap-2 rounded-control px-5 text-base font-semibold transition duration-200 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-45 ${BUTTON_VARIANTS[variant]} ${fullWidth ? "w-full" : ""}`;
+}
 
 export function Button({
   children,
   variant = "primary",
   loading = false,
   icon: Icon,
-  fullWidth = true,
-  className = "",
+  fullWidth = false,
   disabled,
+  type = "button",
   ...props
 }: {
-  variant?: keyof typeof BUTTON_VARIANTS;
+  variant?: ButtonVariant;
   loading?: boolean;
   icon?: LucideIcon;
   fullWidth?: boolean;
-} & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+} & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "className">) {
   return (
     <button
       {...props}
+      type={type}
       disabled={disabled || loading}
-      className={`flex items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-[15px] font-semibold transition duration-150 disabled:cursor-not-allowed focus-ring ${fullWidth ? "w-full" : "w-auto"} ${BUTTON_VARIANTS[variant]} ${className}`}
+      className={buttonClass(variant, fullWidth)}
     >
       {loading ? (
-        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+        <LoaderCircle className="h-5 w-5 animate-spin" aria-hidden="true" />
       ) : (
-        Icon && <Icon className="h-4 w-4" aria-hidden="true" />
+        Icon && <Icon className="h-5 w-5" aria-hidden="true" />
       )}
       {children}
     </button>
   );
 }
 
-const BADGE_TONES = {
-  brand: "bg-brand-50 text-brand-700 ring-brand-600/15",
-  neutral: "bg-ink-100 text-ink-600 ring-ink-500/15",
-  positive: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
-  caution: "bg-amber-50 text-amber-800 ring-amber-600/20",
+/** An icon alone, so the label is required. */
+export function IconButton({
+  label,
+  icon: Icon,
+  onColor = false,
+  ...props
+}: {
+  label: string;
+  icon: LucideIcon;
+  onColor?: boolean;
+} & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "className" | "children">) {
+  return (
+    <button
+      type="button"
+      {...props}
+      aria-label={label}
+      title={label}
+      className={`press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full disabled:opacity-45 ${
+        onColor
+          ? "bg-white/15 text-white hover:bg-white/25"
+          : "bg-sunken text-content hover:bg-line"
+      }`}
+    >
+      <Icon className="h-5 w-5" aria-hidden="true" />
+    </button>
+  );
+}
+
+const CARD_TONES = {
+  surface: "bg-surface shadow-card",
+  primary: "on-color bg-primary text-white",
+  secondary: "on-color bg-secondary text-secondary-on",
+  accent: "on-color bg-accent text-accent-on",
+  ink: "on-color bg-ink text-white",
 } as const;
 
-export function Badge({
+export type CardTone = keyof typeof CARD_TONES;
+
+/** The surface alone, for a card that is itself a link. */
+export const cardClass = (tone: CardTone = "surface") =>
+  `relative overflow-hidden rounded-card p-5 ${CARD_TONES[tone]}`;
+
+/**
+ * `order` is the card's place in the entrance; `wide` takes the full row of a two-up
+ * grid. Quieter text inside a coloured card is `opacity-75`, never another colour.
+ */
+export function Card({
+  tone = "surface",
+  order = 0,
+  wide = false,
+  title,
+  action,
   children,
-  tone = "neutral",
 }: {
+  tone?: CardTone;
+  order?: number;
+  wide?: boolean;
+  title?: string;
+  action?: React.ReactNode;
   children: React.ReactNode;
-  tone?: keyof typeof BADGE_TONES;
 }) {
   return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide ring-1 ring-inset ${BADGE_TONES[tone]}`}
+    <section
+      style={{ "--i": order } as React.CSSProperties}
+      className={`rise ${cardClass(tone)} ${wide ? "col-span-2" : ""}`}
     >
+      {title && (
+        <header className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="text-lg font-bold leading-snug">{title}</h2>
+          {action}
+        </header>
+      )}
+      {children}
+    </section>
+  );
+}
+
+const TILE_ICON_TONES: Record<CardTone, string> = {
+  surface: "bg-primary-soft text-primary-ink",
+  primary: "bg-white/15",
+  secondary: "bg-black/10",
+  accent: "bg-black/10",
+  ink: "bg-white/15",
+};
+
+/** One fact: icon, what it is, the figure, and a line of context. */
+export function Tile({
+  icon: Icon,
+  label,
+  value,
+  note,
+  tone = "surface",
+  order = 0,
+  wide = false,
+  text = false,
+  action,
+  children,
+}: {
+  icon: LucideIcon;
+  label: string;
+  value: React.ReactNode;
+  note?: React.ReactNode;
+  tone?: CardTone;
+  order?: number;
+  wide?: boolean;
+  /** For words and codes rather than a figure. */
+  text?: boolean;
+  action?: React.ReactNode;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div
+      style={{ "--i": order } as React.CSSProperties}
+      className={`rise flex min-w-0 flex-col ${cardClass(tone)} ${wide ? "col-span-2" : ""}`}
+    >
+      <div className="mb-4 flex items-start justify-between">
+        <span
+          className={`flex h-10 w-10 items-center justify-center rounded-[13px] ${TILE_ICON_TONES[tone]}`}
+        >
+          <Icon className="h-5 w-5" aria-hidden="true" />
+        </span>
+        {action}
+      </div>
+      <p className={`mt-auto text-[15px] ${tone === "surface" ? "text-muted" : "opacity-75"}`}>
+        {label}
+      </p>
+      <p
+        className={
+          text
+            ? "mt-0.5 text-lg font-bold leading-snug [overflow-wrap:anywhere]"
+            : "digits mt-1 text-[38px] leading-none"
+        }
+      >
+        {value}
+      </p>
+      {note && (
+        <p className={`mt-1 text-sm ${tone === "surface" ? "text-faint" : "opacity-75"}`}>{note}</p>
+      )}
+      {children}
+    </div>
+  );
+}
+
+/** Rupees with a small "Rs", so the number itself carries the weight. */
+export function Money({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="whitespace-nowrap">
+      <span className="mr-[0.2em] text-[0.6em] font-bold opacity-75">Rs</span>
       {children}
     </span>
   );
 }
 
-const ALERT_STYLES = {
-  error: "border-rose-200/80 bg-rose-50 text-rose-900",
-  warning: "border-amber-200/80 bg-amber-50 text-amber-900",
-  info: "border-brand-200/80 bg-brand-50 text-brand-900",
+export function SectionTitle({ children, note }: { children: React.ReactNode; note?: string }) {
+  return (
+    <header className="col-span-full mb-1 mt-4 first:mt-0">
+      <h2 className="display text-[28px]">{children}</h2>
+      {note && <p className="mt-0.5 text-[15px] text-muted">{note}</p>}
+    </header>
+  );
+}
+
+/** How full something is. Give the colours of the fill and its track. */
+export function Meter({
+  fraction,
+  fill,
+  track,
+  order = 0,
+}: {
+  fraction: number;
+  fill: string;
+  track: string;
+  order?: number;
+}) {
+  return (
+    <div className={`h-2.5 overflow-hidden rounded-full ${track}`}>
+      <div
+        className={`h-full origin-left animate-fill rounded-full ${fill}`}
+        style={{
+          width: `${Math.min(1, Math.max(0, fraction)) * 100}%`,
+          animationDelay: `${200 + order * 55}ms`,
+        }}
+      />
+    </div>
+  );
+}
+
+const ALERT_TONES = {
+  error: "bg-danger-soft text-danger",
+  warning: "bg-warn-soft text-warn",
 } as const;
 
 export function Alert({
@@ -158,64 +250,85 @@ export function Alert({
   title,
   children,
 }: {
-  tone: keyof typeof ALERT_STYLES;
+  tone: keyof typeof ALERT_TONES;
   title?: string;
   children: React.ReactNode;
 }) {
   return (
-    <div
-      className={`rounded-2xl border px-4 py-3 text-sm leading-relaxed ${ALERT_STYLES[tone]}`}
-      role="alert"
-    >
-      {title && <p className="font-semibold">{title}</p>}
-      <div className={title ? "mt-1 opacity-90" : ""}>{children}</div>
+    <div className={`rounded-control px-4 py-3 text-[15px] ${ALERT_TONES[tone]}`} role="alert">
+      {title && <p className="font-bold">{title}</p>}
+      <div>{children}</div>
     </div>
   );
 }
 
-/** Label above value, the standard pairing for a read-only detail. */
-export function Field({ label, value }: { label: string; value: React.ReactNode }) {
+export function Label({ htmlFor, children }: { htmlFor: string; children: React.ReactNode }) {
   return (
-    <div className="min-w-0">
-      <dt className="text-[11px] font-medium uppercase tracking-wider text-ink-400">{label}</dt>
-      <dd className="mt-1 truncate text-[15px] font-semibold text-ink-900">{value}</dd>
-    </div>
-  );
-}
-
-export function Label({
-  htmlFor,
-  children,
-}: {
-  htmlFor: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <label htmlFor={htmlFor} className="mb-2 block text-sm font-medium text-ink-700">
+    <label htmlFor={htmlFor} className="mb-2 block text-[15px] font-semibold">
       {children}
     </label>
   );
 }
 
-/** One input treatment, so the text field and the select cannot drift apart. */
-export const inputClass =
-  "w-full rounded-2xl border border-ink-200 bg-white px-4 py-3.5 text-[15px] text-ink-900 shadow-sm outline-none transition placeholder:text-ink-400 hover:border-ink-300 focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 disabled:cursor-not-allowed disabled:bg-ink-50 disabled:text-ink-400";
+const INPUT_BASE =
+  "block w-full rounded-control border-2 border-transparent bg-sunken px-4 text-content transition-colors placeholder:font-sans placeholder:text-base placeholder:font-normal placeholder:tracking-normal placeholder:text-faint hover:border-line-strong focus:border-primary-ink focus:bg-surface focus:outline-none disabled:opacity-60";
 
-/**
- * Loading placeholder shaped like the content it stands in for. A skeleton that
- * matches the eventual layout keeps the page from jumping when data lands.
- */
-export function Skeleton({ className = "" }: { className?: string }) {
+/** 16px text: anything smaller makes iOS zoom the page when the field is focused. */
+export const inputClass = `${INPUT_BASE} min-h-[56px] text-[17px] font-semibold`;
+
+/** For the one number a screen is about. */
+export const bigInputClass = `${INPUT_BASE} digits min-h-[72px] text-[40px] leading-none`;
+
+/** One choice out of a few, all visible. Radios underneath, so arrow keys just work. */
+export function Segmented<T extends string>({
+  name,
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  name: string;
+  label: string;
+  value: T;
+  options: readonly { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  const index = options.findIndex((option) => option.value === value);
+
   return (
-    <span
-      aria-hidden="true"
-      className={`relative block overflow-hidden rounded-lg bg-ink-200/70 ${className}`}
-    >
-      <span className="absolute inset-0 -translate-x-full animate-shimmer bg-gradient-to-r from-transparent via-white/60 to-transparent" />
-    </span>
+    <fieldset className="rounded-[18px] bg-sunken p-1">
+      <legend className="sr-only">{label}</legend>
+      <div className="relative flex">
+        {/* One indicator that slides, so the change reads as a move rather than a swap. */}
+        <span
+          aria-hidden="true"
+          className="absolute inset-y-0 left-0 rounded-[14px] bg-selected shadow-sm transition-transform duration-300 ease-out"
+          style={{ width: `${100 / options.length}%`, transform: `translateX(${index * 100}%)` }}
+        />
+        {options.map((option) => (
+          <label key={option.value} className="relative flex-1 cursor-pointer">
+            <input
+              type="radio"
+              name={name}
+              checked={option.value === value}
+              onChange={() => onChange(option.value)}
+              className="peer sr-only"
+            />
+            <span className="flex min-h-[44px] items-center justify-center rounded-[14px] px-2 text-center text-[15px] font-semibold text-muted transition-colors hover:text-content peer-checked:text-content peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-primary-ink">
+              {option.label}
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 
-export function Spinner({ className = "" }: { className?: string }) {
-  return <Loader2 className={`h-4 w-4 animate-spin ${className}`} aria-hidden="true" />;
+export function Skeleton({ className }: { className: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`block animate-pulse rounded-card bg-sunken ${className}`}
+    />
+  );
 }

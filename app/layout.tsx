@@ -1,15 +1,23 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import localFont from "next/font/local";
+import { AppChrome } from "@/components/AppChrome";
+import { THEME_SCRIPT } from "@/lib/themeScript";
 import "./globals.css";
 
-/**
- * Inter for its tabular figures: this app is mostly numbers that change in place —
- * readings, unit counts, rupee ranges — and proportional digits make them jitter.
- */
-const inter = Inter({
-  subsets: ["latin"],
+/** Both fonts ship with the app: no request to Google, and builds work offline. */
+const hanken = localFont({
+  src: "./fonts/hanken-grotesk.woff2",
+  weight: "100 900",
   display: "swap",
   variable: "--font-sans",
+});
+
+/** For figures and headings. See `.digits` in globals.css. */
+const bigShoulders = localFont({
+  src: "./fonts/big-shoulders.woff2",
+  weight: "100 900",
+  display: "swap",
+  variable: "--font-digits",
 });
 
 const APP_NAME = "Mera Bill";
@@ -100,13 +108,25 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#0b111c",
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f4f3fa" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b0a14" },
+  ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={inter.variable}>
-      <body className="font-sans">{children}</body>
+    // The theme script sets data-theme before React runs, hence the suppression.
+    <html
+      lang="en"
+      className={`${hanken.variable} ${bigShoulders.variable}`}
+      suppressHydrationWarning
+    >
+      <body className="font-sans">
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        <AppChrome>{children}</AppChrome>
+      </body>
     </html>
   );
 }
